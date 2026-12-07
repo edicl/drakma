@@ -550,6 +550,16 @@ safety when making concurrent HTTPS requests."
   ;; Ignore the proxy for whitelisted hosts.
   (when (member (puri:uri-host uri) no-proxy-domains :test #'string=)
     (setq proxy '()))
+  ;; Prevent CRLF injection into additional-headers
+  (when
+      (flet ((crlf-include-p (str)
+               (find-if (lambda (c)
+                          (member c '(#\Return
+                                      #\Linefeed)))
+                        str)))
+        (loop for (name . value) in additional-headers
+              thereis (or (crlf-include-p name) (crlf-include-p value))))
+    (parameter-error "ADDITIONAL-HEADERS contains CR or LF."))
   ;; make sure we don't get :CRLF on Windows
   (let ((*default-eol-style* :lf)
         (file-parameters-p (find-if-not (lambda (thing)
