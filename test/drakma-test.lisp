@@ -283,6 +283,27 @@ But this is not according to HTTP spec."
   (signals error
     (drakma:http-request "https://untrusted-root.badssl.com/" :verify :required)))
 
+(test additional-headers-contains-CRLF
+  (let ((bad-chars (list (format nil "~C~C" #\Return #\Linefeed)
+                         (format nil "~C" #\Return)
+                         (format nil "~C" #\Linefeed))))
+    (flet ((request (headers)
+             (drakma:http-request "http://127.0.0.1:10456/"
+                                  :additional-headers headers)))
+      (dolist (bad bad-chars)
+        (let ((s (concatenate 'string "harmless" bad "X-Injected: evil-value")))
+          ;; invalid value
+          (signals drakma:parameter-error
+            (request `(("X-Innocent" . ,s))))
+          ;; invalid name
+          (signals drakma:parameter-error
+            (request `((,s . "ok"))))
+          ;; invalid second header (value / name)
+          (signals drakma:parameter-error
+            (request `(("X-Ok" . "ok") ("X-Innocent" . ,s))))
+          (signals drakma:parameter-error
+            (request `(("X-Ok" . "ok") (,s . "ok")))))))))
+
 ;; ------------------- server routes --------------------
 
 (defun content-type-eq-p (expected-content-type header)

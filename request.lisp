@@ -581,7 +581,38 @@ safety when making concurrent HTTPS requests."
     (let ((proxying-https-p (and proxy (not stream) (not real-host)
                                  (or force-ssl
                                      (eq :https (puri:uri-scheme uri)))))
-           http-stream raw-http-stream must-close done)
+          http-stream raw-http-stream must-close done custom-host)
+      ;; Prevent CRLF injection into additional-headers
+      (when additional-headers
+        (flet ((crlf-include-p (str)
+                 (find-if (lambda (c)
+                            (member c '(#\Return
+                                        #\Linefeed)))
+                          str))
+               (stringify (x)
+                 (typecase x
+                   (string x)
+                   (t
+                    (princ-to-string x)))))
+          (setq additional-headers
+                (loop for (name* . value*) in additional-headers
+                      ;; The types in additional-headers aren't documented,
+                      ;; and were previously printed using ~a
+                      for name = (stringify name*)
+                      for value = (stringify
+                                   (if (or (functionp value*)
+                                           (and (symbolp value*)
+                                                (fboundp value*)))
+                                       (funcall value*)
+                                       value*))
+                      when (cond ((crlf-include-p value))
+                                 ((string-equal name "Host")
+                                  (setf custom-host t)
+                                  nil)
+                                 (t
+                                  (crlf-include-p name)))
+                      do (parameter-error "ADDITIONAL-HEADERS contains CR or LF.~%name: ~S~%value: ~S" name value)
+                      collect (cons name value)))))
       (unwind-protect
           (progn
             (let ((host (or (and proxy (first proxy))
@@ -738,7 +769,7 @@ safety when making concurrent HTTPS requests."
                                                                        :escaped t))
                                                     nil))
                                (string-upcase protocol))
-              (when (not (assoc "Host" additional-headers :test #'string-equal))
+              (unless custom-host
                 (write-header "Host" "~@[[~*~]~A~@[]~*~]~@[:~A~]"
                               (puri:uri-is-ip6 uri)
                               (puri:uri-host uri)
@@ -776,12 +807,7 @@ safety when making concurrent HTTPS requests."
                 (setq must-close close)
                 (write-header "Connection" "close"))
               (loop for (name . value) in additional-headers
-                    do (write-header name "~A"
-                                     (cond ((or (functionp value)
-                                                (and (symbolp value)
-                                                     (fboundp value)))
-                                            (funcall value))
-                                           (t value))))
+                    do (write-header name "~A" value))
               (when content
                 (when content-type
                   (write-header "Content-Type" "~A" content-type))
