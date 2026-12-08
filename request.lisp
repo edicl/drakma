@@ -550,23 +550,6 @@ safety when making concurrent HTTPS requests."
   ;; Ignore the proxy for whitelisted hosts.
   (when (member (puri:uri-host uri) no-proxy-domains :test #'string=)
     (setq proxy '()))
-  ;; Prevent CRLF injection into additional-headers
-  (when additional-headers
-      (flet ((crlf-include-p (str)
-               (find-if (lambda (c)
-                          (member c '(#\Return
-                                      #\Linefeed)))
-                        str)))
-        (setq additional-headers
-              (loop for (name . value) in additional-headers
-                    for resolved = (cond ((or (functionp value)
-                                              (and (symbolp value)
-                                                   (fboundp value)))
-                                          (funcall value))
-                                         (t value))
-                    when (or (crlf-include-p name) (crlf-include-p resolved))
-                      do (parameter-error "ADDITIONAL-HEADERS contains CR or LF.~%name: ~S~%value: ~S" name resolved)
-                    collect (cons name resolved)))))
   ;; make sure we don't get :CRLF on Windows
   (let ((*default-eol-style* :lf)
         (file-parameters-p (find-if-not (lambda (thing)
@@ -598,7 +581,25 @@ safety when making concurrent HTTPS requests."
     (let ((proxying-https-p (and proxy (not stream) (not real-host)
                                  (or force-ssl
                                      (eq :https (puri:uri-scheme uri)))))
-           http-stream raw-http-stream must-close done)
+           http-stream raw-http-stream must-close done host-given)
+      ;; Prevent CRLF injection into additional-headers
+      (when additional-headers
+        (flet ((crlf-include-p (str)
+                 (find-if (lambda (c)
+                            (member c '(#\Return
+                                        #\Linefeed)))
+                          str)))
+          (setq additional-headers
+                (loop for (name . value) in additional-headers
+                      for resolved = (cond ((or (functionp value)
+                                                (and (symbolp value)
+                                                     (fboundp value)))
+                                            (funcall value))
+                                           (t value))
+                      when (string-equal name "Host") do (setq host-given t)
+                      when (or (crlf-include-p name) (crlf-include-p resolved))
+                        do (parameter-error "ADDITIONAL-HEADERS contains CR or LF.~%name: ~S~%value: ~S" name resolved)
+                      collect (cons name resolved)))))
       (unwind-protect
           (progn
             (let ((host (or (and proxy (first proxy))
@@ -755,7 +756,7 @@ safety when making concurrent HTTPS requests."
                                                                        :escaped t))
                                                     nil))
                                (string-upcase protocol))
-              (when (not (assoc "Host" additional-headers :test #'string-equal))
+              (when (not host-given)
                 (write-header "Host" "~@[[~*~]~A~@[]~*~]~@[:~A~]"
                               (puri:uri-is-ip6 uri)
                               (puri:uri-host uri)
