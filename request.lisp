@@ -551,15 +551,22 @@ safety when making concurrent HTTPS requests."
   (when (member (puri:uri-host uri) no-proxy-domains :test #'string=)
     (setq proxy '()))
   ;; Prevent CRLF injection into additional-headers
-  (when
+  (when additional-headers
       (flet ((crlf-include-p (str)
                (find-if (lambda (c)
                           (member c '(#\Return
                                       #\Linefeed)))
                         str)))
-        (loop for (name . value) in additional-headers
-              thereis (or (crlf-include-p name) (crlf-include-p value))))
-    (parameter-error "ADDITIONAL-HEADERS contains CR or LF."))
+        (setq additional-headers
+              (loop for (name . value) in additional-headers
+                    for resolved = (cond ((or (functionp value)
+                                              (and (symbolp value)
+                                                   (fboundp value)))
+                                          (funcall value))
+                                         (t value))
+                    when (or (crlf-include-p name) (crlf-include-p resolved))
+                      do (parameter-error "ADDITIONAL-HEADERS contains CR or LF.~%name: ~S~%value: ~S" name resolved)
+                    collect (cons name resolved)))))
   ;; make sure we don't get :CRLF on Windows
   (let ((*default-eol-style* :lf)
         (file-parameters-p (find-if-not (lambda (thing)
@@ -786,12 +793,7 @@ safety when making concurrent HTTPS requests."
                 (setq must-close close)
                 (write-header "Connection" "close"))
               (loop for (name . value) in additional-headers
-                    do (write-header name "~A"
-                                     (cond ((or (functionp value)
-                                                (and (symbolp value)
-                                                     (fboundp value)))
-                                            (funcall value))
-                                           (t value))))
+                    do (write-header name "~A" value))
               (when content
                 (when content-type
                   (write-header "Content-Type" "~A" content-type))
