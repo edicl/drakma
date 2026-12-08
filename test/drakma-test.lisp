@@ -50,6 +50,23 @@
         (hunchentoot:stop *http-server*)
         (setf *http-server* nil)))))
 
+;; now only use include CRLF test, because Hunchentoot throws
+;; an error if the connection is closed prematurely.
+(def-fixture init-destroy-quiet-httpd ()
+  (unwind-protect
+       (progn
+         (setf *http-server*
+               (make-instance 'hunchentoot:easy-acceptor
+                              :port 10456
+                              :message-log-destination nil
+                              :address "127.0.0.1"))
+         (hunchentoot:start *http-server*)
+         (&body))
+    (progn
+      (when *http-server*
+        (hunchentoot:stop *http-server*)
+        (setf *http-server* nil)))))
+
 (test get-google
   (let ((drakma:*header-stream* *standard-output*))
     (multiple-value-bind (body-or-stream status-code)
@@ -283,6 +300,9 @@ But this is not according to HTTP spec."
   (signals error
     (drakma:http-request "https://untrusted-root.badssl.com/" :verify :required)))
 
+(defun return-bad-str ()
+  (format nil "harmless~C~CX-Injected: evil-value" #\Return #\Linefeed))
+
 (test additional-headers-contains-CRLF
   (let ((bad-chars (list (format nil "~C~C" #\Return #\Linefeed)
                          (format nil "~C" #\Return)
@@ -290,19 +310,23 @@ But this is not according to HTTP spec."
     (flet ((request (headers)
              (drakma:http-request "http://127.0.0.1:10456/"
                                   :additional-headers headers)))
-      (dolist (bad bad-chars)
-        (let ((s (concatenate 'string "harmless" bad "X-Injected: evil-value")))
-          ;; invalid value
-          (signals drakma:parameter-error
-            (request `(("X-Innocent" . ,s))))
-          ;; invalid name
-          (signals drakma:parameter-error
-            (request `((,s . "ok"))))
-          ;; invalid second header (value / name)
-          (signals drakma:parameter-error
-            (request `(("X-Ok" . "ok") ("X-Innocent" . ,s))))
-          (signals drakma:parameter-error
-            (request `(("X-Ok" . "ok") (,s . "ok")))))))))
+      (with-fixture init-destroy-quiet-httpd ()
+        (dolist (bad bad-chars)
+          (let ((s (concatenate 'string "harmless" bad "X-Injected: evil-value")))
+            ;; invalid value
+            (signals drakma:parameter-error
+              (request `(("X-Innocent" . ,s))))
+            ;; invalid name
+            (signals drakma:parameter-error
+              (request `((,s . "ok"))))
+            ;; invalid second header (value / name)
+            (signals drakma:parameter-error
+              (request `(("X-Ok" . "ok") ("X-Innocent" . ,s))))
+            (signals drakma:parameter-error
+              (request `(("X-Ok" . "ok") (,s . "ok"))))
+            ;; invalid function value
+            (signals drakma:parameter-error
+              (request `(("X-Ok" . return-bad-str))))))))))
 
 ;; ------------------- server routes --------------------
 

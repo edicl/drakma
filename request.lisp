@@ -222,6 +222,13 @@ headers of the chunked stream \(if any) as a second value."
   component of the URI with no URL encoding or other modifications done."
   (cl-ppcre:regex-replace "[^/]+://[^/]*/?" uri-string "/"))
 
+(defun crlf-include-p (obj)
+  "If `obj` contains either a CR or an LF, return the one that is present."
+  (find-if (lambda (c)
+             (member c '(#\Return
+                         #\Linefeed)))
+           (if (stringp obj) obj (princ-to-string obj))))
+
 (defun http-request (uri &rest args
                          &key (protocol :http/1.1)
                               (method :get)
@@ -584,24 +591,14 @@ safety when making concurrent HTTPS requests."
            http-stream raw-http-stream must-close done host-given)
       ;; Prevent CRLF injection into additional-headers
       (when additional-headers
-        (flet ((crlf-include-p (str)
-                 (find-if (lambda (c)
-                            (member c '(#\Return
-                                        #\Linefeed)))
-                          str)))
-          (setq additional-headers
-                (loop for (name . value) in additional-headers
-                      for resolved = (cond ((or (functionp value)
-                                                (and (symbolp value)
-                                                     (fboundp value)))
-                                            (funcall value))
-                                           (t value))
-                      for host-p = (string-equal name "Host")
-                      when host-p do (setq host-given t)
+        (setq additional-headers
+              (loop for (name . value) in additional-headers
+                    for host-p = (string-equal name "Host")
+                    when host-p do (setq host-given t)
                       when (or (and (not host-p) (crlf-include-p name))
-                               (crlf-include-p resolved))
-                        do (parameter-error "ADDITIONAL-HEADERS contains CR or LF.~%name: ~S~%value: ~S" name resolved)
-                      collect (cons name resolved)))))
+                               (crlf-include-p value))
+                        do (parameter-error "ADDITIONAL-HEADERS contains CR or LF.~%name: ~S~%value: ~S" name value)
+                    collect (cons name value))))
       (unwind-protect
           (progn
             (let ((host (or (and proxy (first proxy))
@@ -796,7 +793,14 @@ safety when making concurrent HTTPS requests."
                 (setq must-close close)
                 (write-header "Connection" "close"))
               (loop for (name . value) in additional-headers
-                    do (write-header name "~A" value))
+                    do (let ((resolved (cond ((or (functionp value)
+                                                   (and (symbolp value)
+                                                        (fboundp value)))
+                                               (funcall value))
+                                             (t value))))
+                         (when (crlf-include-p resolved)
+                           (parameter-error "ADDITIONAL-HEADERS contains CR or LF.~%name: ~S~%value: ~S" name value))
+                         (write-header name "~A" resolved)))
               (when content
                 (when content-type
                   (write-header "Content-Type" "~A" content-type))
