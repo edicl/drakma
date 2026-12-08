@@ -596,8 +596,10 @@ safety when making concurrent HTTPS requests."
                                                      (fboundp value)))
                                             (funcall value))
                                            (t value))
-                      when (string-equal name "Host") do (setq host-given t)
-                      when (or (crlf-include-p name) (crlf-include-p resolved))
+                      for host-p = (string-equal name "Host")
+                      when host-p do (setq host-given t)
+                      when (or (and (not host-p) (crlf-include-p name))
+                               (crlf-include-p resolved))
                         do (parameter-error "ADDITIONAL-HEADERS contains CR or LF.~%name: ~S~%value: ~S" name resolved)
                       collect (cons name resolved)))))
       (unwind-protect
