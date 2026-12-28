@@ -304,6 +304,22 @@ But this is not according to HTTP spec."
           (signals drakma:parameter-error
             (request `(("X-Ok" . "ok") (,s . "ok")))))))))
 
+(test basic-authorization-not-sent-to-other-origin-on-redirect
+  (let ((other (make-instance 'hunchentoot:easy-acceptor
+                              :port 10457
+                              :address "127.0.0.1")))
+    (with-fixture init-destroy-httpd ()
+      (hunchentoot:start other)
+      (unwind-protect
+           (flet ((request (path)
+                    (drakma:http-request (format nil "http://127.0.0.1:10456~A" path)
+                                         :basic-authorization '("user" "pass"))))
+             ;; same origin: the credentials are kept
+             (is (string= "Basic dXNlcjpwYXNz" (request "/redirect-same-origin")))
+             ;; other origin (different port): the credentials are not sent
+             (is (string= "none" (request "/redirect-other-origin"))))
+        (hunchentoot:stop other)))))
+
 ;; ------------------- server routes --------------------
 
 (defun content-type-eq-p (expected-content-type header)
@@ -360,3 +376,12 @@ But this is not according to HTTP spec."
   ;; We are testing Drakma, though, so we don't worry about that.
   (setf (hunchentoot:return-code*) hunchentoot:+http-no-content+)
   "No Content")
+
+(hunchentoot:define-easy-handler (echo-authorization :uri "/echo-authorization") ()
+  (or (hunchentoot:header-in* :authorization) "none"))
+
+(hunchentoot:define-easy-handler (redirect-same-origin :uri "/redirect-same-origin") ()
+  (hunchentoot:redirect "/echo-authorization"))
+
+(hunchentoot:define-easy-handler (redirect-other-origin :uri "/redirect-other-origin") ()
+  (hunchentoot:redirect "http://127.0.0.1:10457/echo-authorization"))

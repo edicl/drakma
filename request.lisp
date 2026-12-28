@@ -919,6 +919,9 @@ safety when making concurrent HTTPS requests."
                                                 :stream (and re-use-stream http-stream)
                                                 :additional-headers (remove "Authorization" additional-headers
                                                                             :test 'string-equal :key 'car)
+                                                ;; don't send the credentials to another origin
+                                                :basic-authorization (and old-server-p
+                                                                          basic-authorization)
                                                 :parameters parameters
                                                 :preserve-uri t
                                                 :form-data (if (eq method :get)
